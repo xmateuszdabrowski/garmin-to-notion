@@ -58,10 +58,53 @@ def fetch_weights():
         print("SmartScaleConnect nie zwrócił danych.")
         print("stderr:", result.stderr[-2000:].replace(password, "***"))
         print("stdout:", out[-2000:].replace(password, "***"))
+        diagnose_login(user, password)
         sys.exit(1)
     rows = list(csv.DictReader(io.StringIO(out[start:])))
     print(f"Pobrano {len(rows)} pomiarów z Xiaomi Home.")
     return rows
+
+
+def diagnose_login(user, password):
+    """Powtarza logowanie do konta Xiaomi i wypisuje powód odmowy (bez sekretów)."""
+    import hashlib
+    import httpx
+
+    try:
+        with httpx.Client(timeout=30, follow_redirects=False) as http:
+            r1 = http.get("https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=xiaomiio")
+            d1 = json.loads(r1.text.replace("&&&START&&&", ""))
+            form = {
+                "_json": "true",
+                "hash": hashlib.md5(password.encode()).hexdigest().upper(),
+                "sid": d1.get("sid", "xiaomiio"),
+                "callback": d1.get("callback", ""),
+                "_sign": d1.get("_sign", ""),
+                "qs": d1.get("qs", ""),
+                "user": user,
+            }
+            r2 = http.post("https://account.xiaomi.com/pass/serviceLoginAuth2", data=form,
+                           cookies={"deviceId": "garmintonotion01"})
+            d2 = json.loads(r2.text.replace("&&&START&&&", ""))
+    except Exception as e:
+        print(f"DIAGNOZA: nie udało się sprawdzić logowania ({type(e).__name__}).")
+        return
+
+    code = d2.get("code")
+    print("DIAGNOZA Xiaomi:",
+          f"code={code}",
+          f"result={d2.get('result')}",
+          f"securityStatus={d2.get('securityStatus')}",
+          f"captcha={'tak' if d2.get('captchaUrl') else 'nie'}",
+          f"weryfikacja={'tak' if d2.get('notificationUrl') else 'nie'}",
+          f"location={'jest' if d2.get('location') else 'brak'}",
+          f"opis={d2.get('desc') or d2.get('description')}")
+    if code == 70016:
+        print("=> Xiaomi: zły login lub hasło.")
+    elif d2.get("captchaUrl"):
+        print("=> Xiaomi wymaga CAPTCHA przy logowaniu z serwera.")
+    elif d2.get("notificationUrl") or d2.get("securityStatus"):
+        print("=> Xiaomi wymaga dodatkowej weryfikacji (kod SMS/e-mail) dla tego logowania.")
 
 
 def to_number(value):
