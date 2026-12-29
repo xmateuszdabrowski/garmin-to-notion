@@ -50,10 +50,13 @@ def fetch_weights():
 
     # Token po zweryfikowanym logowaniu (userId:passToken z ciasteczek account.xiaomi.com)
     # - omija prośbę Xiaomi o kod SMS/e-mail przy logowaniu z serwera.
-    token = os.getenv("XIAOMI_TOKEN", "").strip()
+    token = os.getenv("XIAOMI_TOKEN", "").strip().replace(" ", "")
     if token:
-        if token.count(":") != 1:
-            raise ValueError("XIAOMI_TOKEN musi mieć postać userId:passToken")
+        uid, _, ptoken = token.partition(":")
+        ptoken = ptoken.strip('"')
+        if not uid.isdigit() or not ptoken:
+            raise ValueError("XIAOMI_TOKEN musi mieć postać userId:passToken (userId to same cyfry)")
+        token = f"{uid}:{ptoken}"
         with open("scaleconnect.json", "w") as f:
             json.dump({f"xiaomi:{user}": token}, f)
         print("Używam zapisanego tokenu Xiaomi (XIAOMI_TOKEN).")
