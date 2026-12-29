@@ -48,6 +48,16 @@ def fetch_weights():
     if " " in password:
         raise ValueError("Hasło Xiaomi nie może zawierać spacji (ograniczenie SmartScaleConnect).")
 
+    # Token po zweryfikowanym logowaniu (userId:passToken z ciasteczek account.xiaomi.com)
+    # - omija prośbę Xiaomi o kod SMS/e-mail przy logowaniu z serwera.
+    token = os.getenv("XIAOMI_TOKEN", "").strip()
+    if token:
+        if token.count(":") != 1:
+            raise ValueError("XIAOMI_TOKEN musi mieć postać userId:passToken")
+        with open("scaleconnect.json", "w") as f:
+            json.dump({f"xiaomi:{user}": token}, f)
+        print("Używam zapisanego tokenu Xiaomi (XIAOMI_TOKEN).")
+
     config = {"sync_xiaomi": {"from": f"xiaomihome {user} {password} {region} {model}", "to": "csv stdout"}}
     binary = os.getenv("SCALECONNECT_BIN", "./scaleconnect")
     result = subprocess.run([binary, "-c", json.dumps(config)], capture_output=True, text=True, timeout=300)
@@ -58,6 +68,8 @@ def fetch_weights():
         print("SmartScaleConnect nie zwrócił danych.")
         print("stderr:", result.stderr[-2000:].replace(password, "***"))
         print("stdout:", out[-2000:].replace(password, "***"))
+        if token:
+            print("Token Xiaomi nie zadziałał (mógł wygasnąć) - pobierz nowy z przeglądarki.")
         diagnose_login(user, password)
         sys.exit(1)
     rows = list(csv.DictReader(io.StringIO(out[start:])))

@@ -62,6 +62,7 @@ jobs:
         env:
           XIAOMI_USERNAME: ${{ secrets.XIAOMI_USERNAME }}
           XIAOMI_PASSWORD: ${{ secrets.XIAOMI_PASSWORD }}
+          XIAOMI_TOKEN: ${{ secrets.XIAOMI_TOKEN }}
           XIAOMI_REGION: ${{ vars.XIAOMI_REGION }}
           XIAOMI_USER: ${{ vars.XIAOMI_USER }}
           XIAOMI_DAYS_BACK: '60'
