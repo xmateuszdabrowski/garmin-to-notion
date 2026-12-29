@@ -64,7 +64,7 @@ jobs:
           XIAOMI_PASSWORD: ${{ secrets.XIAOMI_PASSWORD }}
           XIAOMI_TOKEN: ${{ secrets.XIAOMI_TOKEN }}
           XIAOMI_REGION: ${{ vars.XIAOMI_REGION }}
-          XIAOMI_USER: ${{ vars.XIAOMI_USER }}
+          XIAOMI_USER: ${{ vars.XIAOMI_USER || 'Mateusz' }}
           XIAOMI_DAYS_BACK: '60'
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_WEIGHT_DB_ID: '445f076edc6281618f60d8adb0c8d68a'
