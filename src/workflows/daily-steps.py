@@ -14,7 +14,16 @@ def get_all_daily_steps(garmin):
                  for x in range((date.today() - startdate).days)]  # excl. today
     daily_steps = []
     for d in daterange:
-        daily_steps += garmin.get_daily_steps(d.isoformat(), d.isoformat())
+        day_rows = garmin.get_daily_steps(d.isoformat(), d.isoformat())
+        try:
+            summary = garmin.get_user_summary(d.isoformat()) or {}
+        except Exception as e:
+            print(f"Could not fetch calories for {d}: {e}")
+            summary = {}
+        for row in day_rows:
+            row['totalKilocalories'] = summary.get('totalKilocalories')
+            row['activeKilocalories'] = summary.get('activeKilocalories')
+        daily_steps += day_rows
     return daily_steps
 
 
@@ -46,7 +55,9 @@ def steps_need_update(existing_steps, new_steps):
         existing_props['Total Steps']['number'] != new_steps.get('totalSteps') or
         existing_props['Step Goal']['number'] != new_steps.get('stepGoal') or
         existing_props['Total Distance (km)']['number'] != new_steps.get('totalDistance') or
-        existing_props['Activity Type']['title'] != activity_type
+        existing_props['Activity Type']['title'] != activity_type or
+        existing_props['Calories (kcal)']['number'] != new_steps.get('totalKilocalories') or
+        existing_props['Active Calories (kcal)']['number'] != new_steps.get('activeKilocalories')
     )
 
 
@@ -61,7 +72,9 @@ def update_daily_steps(client, existing_steps, new_steps):
         "Activity Type": {"title": [{"text": {"content": "Walking"}}]},
         "Total Steps": {"number": new_steps.get('totalSteps')},
         "Step Goal": {"number": new_steps.get('stepGoal')},
-        "Total Distance (km)": {"number": round(total_distance / 1000, 2)}
+        "Total Distance (km)": {"number": round(total_distance / 1000, 2)},
+        "Calories (kcal)": {"number": new_steps.get('totalKilocalories')},
+        "Active Calories (kcal)": {"number": new_steps.get('activeKilocalories')}
     }
 
     update = {
@@ -84,7 +97,9 @@ def create_daily_steps(client, database_id, steps):
         "Date": {"date": {"start": steps.get('calendarDate')}},
         "Total Steps": {"number": steps.get('totalSteps')},
         "Step Goal": {"number": steps.get('stepGoal')},
-        "Total Distance (km)": {"number": round(total_distance / 1000, 2)}
+        "Total Distance (km)": {"number": round(total_distance / 1000, 2)},
+        "Calories (kcal)": {"number": steps.get('totalKilocalories')},
+        "Active Calories (kcal)": {"number": steps.get('activeKilocalories')}
     }
 
     page = {
