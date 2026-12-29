@@ -50,12 +50,24 @@ def fetch_weights():
 
     # Token po zweryfikowanym logowaniu (userId:passToken z ciasteczek account.xiaomi.com)
     # - omija prośbę Xiaomi o kod SMS/e-mail przy logowaniu z serwera.
-    token = os.getenv("XIAOMI_TOKEN", "").strip().replace(" ", "")
+    import re
+    token = re.sub(r"\s+", "", os.getenv("XIAOMI_TOKEN", ""))
     if token:
-        uid, _, ptoken = token.partition(":")
-        ptoken = ptoken.strip('"')
+        # akceptuj też formy "userId=123;passToken=V1:..." itp.
+        m_uid = re.search(r"userId[=:]\"?(\d+)", token)
+        m_pt = re.search(r"passToken[=:]\"?([^;\"]+)", token)
+        if m_uid and m_pt:
+            uid, ptoken = m_uid.group(1), m_pt.group(1)
+        else:
+            uid, _, ptoken = token.partition(":")
+            ptoken = ptoken.strip('"')
         if not uid.isdigit() or not ptoken:
-            raise ValueError("XIAOMI_TOKEN musi mieć postać userId:passToken (userId to same cyfry)")
+            first = uid[:2] + "…" if uid else "(pusto)"
+            raise ValueError(
+                "XIAOMI_TOKEN ma złą postać. Oczekiwane: cyfryUserId:passToken. "
+                f"Pierwsza część przed ':' zaczyna się od '{first}' (długość {len(uid)}), "
+                "a powinna być samymi cyframi userId. "
+                "Jeśli zaczyna się od 'V1', brakuje userId na początku.")
         token = f"{uid}:{ptoken}"
         with open("scaleconnect.json", "w") as f:
             json.dump({f"xiaomi:{user}": token}, f)
