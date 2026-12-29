@@ -14,6 +14,8 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    env:
+      HAS_XIAOMI: ${{ secrets.XIAOMI_USERNAME != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,3 +40,32 @@ jobs:
           uv run python -m src.workflows.personal-records
           uv run python -m src.workflows.daily-steps
           uv run python -m src.workflows.sleep-data
+
+      # --- Waga Xiaomi S400 (Xiaomi Home) -> Notion ---
+      # Osobny krok: błąd wagi nie psuje synchronizacji Garmina.
+      - name: Set up Go (SmartScaleConnect)
+        if: ${{ env.HAS_XIAOMI == 'true' }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Build SmartScaleConnect
+        if: ${{ env.HAS_XIAOMI == 'true' }}
+        run: |
+          git clone https://github.com/AlexxIT/SmartScaleConnect.git /tmp/ssc
+          git -C /tmp/ssc checkout a9e5c04f1079b65d456c8a5fd296775a1ef29e8f
+          (cd /tmp/ssc && go build -o "$GITHUB_WORKSPACE/scaleconnect" .)
+
+      - name: Sync Xiaomi scale
+        if: ${{ env.HAS_XIAOMI == 'true' }}
+        continue-on-error: true
+        env:
+          XIAOMI_USERNAME: ${{ secrets.XIAOMI_USERNAME }}
+          XIAOMI_PASSWORD: ${{ secrets.XIAOMI_PASSWORD }}
+          XIAOMI_REGION: ${{ vars.XIAOMI_REGION }}
+          XIAOMI_USER: ${{ vars.XIAOMI_USER }}
+          XIAOMI_DAYS_BACK: '60'
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_WEIGHT_DB_ID: '445f076edc6281618f60d8adb0c8d68a'
+          TZ: 'Europe/Warsaw'
+        run: uv run python -m src.workflows.xiaomi-weight

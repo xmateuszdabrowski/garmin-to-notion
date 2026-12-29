@@ -1,0 +1,146 @@
+"""
+Pobiera pomiary z wagi Xiaomi S400 (Xiaomi Home) przez SmartScaleConnect
+i dopisuje nowe pomiary do bazy Notion "Waga (Xiaomi)".
+
+Wymagane zmienne środowiskowe:
+  XIAOMI_USERNAME, XIAOMI_PASSWORD - konto Xiaomi (hasło bez spacji)
+  NOTION_TOKEN, NOTION_WEIGHT_DB_ID
+Opcjonalne:
+  XIAOMI_REGION (domyślnie "de" = Europa), XIAOMI_SCALE_MODEL (domyślnie S400 EU),
+  XIAOMI_USER (np. "Mateusz" - tylko pomiary tego użytkownika wagi),
+  XIAOMI_DAYS_BACK (domyślnie 30), SCALECONNECT_BIN (domyślnie ./scaleconnect)
+"""
+import csv
+import io
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytz
+from dotenv import load_dotenv
+from notion_client import Client
+
+LOCAL_TZ = pytz.timezone("Europe/Warsaw")
+
+# kolumna CSV -> (nazwa właściwości w Notion, typ)
+FIELDS = {
+    "Weight": "Waga (kg)",
+    "BMI": "BMI",
+    "BodyFat": "Tkanka tłuszczowa (%)",
+    "BodyWater": "Woda (%)",
+    "MuscleMass": "Mięśnie (kg)",
+    "SkeletalMuscleMass": "Mięśnie szkieletowe (kg)",
+    "BoneMass": "Masa kostna (kg)",
+    "VisceralFat": "Tłuszcz trzewny",
+    "MetabolicAge": "Wiek metaboliczny",
+    "BasalMetabolism": "Przemiana materii (kcal)",
+    "HeartRate": "Tętno",
+}
+
+
+def fetch_weights():
+    user = os.environ["XIAOMI_USERNAME"].strip()
+    password = os.environ["XIAOMI_PASSWORD"].strip()
+    region = os.getenv("XIAOMI_REGION", "").strip() or "de"
+    model = os.getenv("XIAOMI_SCALE_MODEL", "").strip() or "yunmai.scales.ms104"
+    if " " in password:
+        raise ValueError("Hasło Xiaomi nie może zawierać spacji (ograniczenie SmartScaleConnect).")
+
+    config = {"sync_xiaomi": {"from": f"xiaomihome {user} {password} {region} {model}", "to": "csv stdout"}}
+    binary = os.getenv("SCALECONNECT_BIN", "./scaleconnect")
+    result = subprocess.run([binary, "-c", json.dumps(config)], capture_output=True, text=True, timeout=300)
+    out = result.stdout
+    # wszystko przed nagłówkiem CSV to logi narzędzia
+    start = out.find("Date,Weight,")
+    if start < 0:
+        print("SmartScaleConnect nie zwrócił danych.")
+        print("stderr:", result.stderr[-2000:].replace(password, "***"))
+        print("stdout:", out[-2000:].replace(password, "***"))
+        sys.exit(1)
+    rows = list(csv.DictReader(io.StringIO(out[start:])))
+    print(f"Pobrano {len(rows)} pomiarów z Xiaomi Home.")
+    return rows
+
+
+def to_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(number, 2) if number else None
+
+
+def parse_local(date_str):
+    naive = datetime.strptime(date_str.strip(), "%Y-%m-%d %H:%M:%S")
+    return LOCAL_TZ.localize(naive)
+
+
+def minute_key(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+
+
+def existing_keys(notion, database_id, since):
+    keys, cursor = set(), None
+    while True:
+        query = {
+            "database_id": database_id,
+            "filter": {"property": "Date", "date": {"on_or_after": since.isoformat()}},
+            "page_size": 100,
+        }
+        if cursor:
+            query["start_cursor"] = cursor
+        response = notion.databases.query(**query)
+        for page in response["results"]:
+            date = page["properties"].get("Date", {}).get("date")
+            if date and date.get("start"):
+                keys.add(minute_key(datetime.fromisoformat(date["start"].replace("Z", "+00:00"))))
+        if not response.get("has_more"):
+            return keys
+        cursor = response["next_cursor"]
+
+
+def main():
+    load_dotenv()
+    if not os.getenv("XIAOMI_USERNAME") or not os.getenv("XIAOMI_PASSWORD"):
+        print("Brak sekretów XIAOMI_USERNAME / XIAOMI_PASSWORD - pomijam wagę Xiaomi.")
+        return
+    database_id = os.environ["NOTION_WEIGHT_DB_ID"]
+    notion = Client(auth=os.environ["NOTION_TOKEN"])
+
+    only_user = os.getenv("XIAOMI_USER", "").strip()
+    days_back = int(os.getenv("XIAOMI_DAYS_BACK", "") or 30)
+    since = datetime.now(LOCAL_TZ) - timedelta(days=days_back)
+
+    rows = fetch_weights()
+    known = existing_keys(notion, database_id, since)
+    added = 0
+    for row in rows:
+        if only_user and row.get("User", "").strip() not in ("", only_user):
+            continue
+        weight = to_number(row.get("Weight"))
+        if not weight:
+            continue
+        measured_at = parse_local(row["Date"])
+        if measured_at < since or minute_key(measured_at) in known:
+            continue
+
+        properties = {
+            "Pomiar": {"title": [{"text": {"content": measured_at.strftime("%d.%m.%Y %H:%M")}}]},
+            "Date": {"date": {"start": measured_at.isoformat()}},
+            "Użytkownik": {"rich_text": [{"text": {"content": row.get("User", "") or ""}}]},
+        }
+        for column, name in FIELDS.items():
+            properties[name] = {"number": to_number(row.get(column))}
+
+        notion.pages.create(parent={"database_id": database_id}, properties=properties, icon={"emoji": "⚖️"})
+        known.add(minute_key(measured_at))
+        added += 1
+        print(f"Dodano pomiar {measured_at:%Y-%m-%d %H:%M}: {weight} kg")
+
+    print(f"Gotowe. Nowych pomiarów: {added}.")
+
+
+if __name__ == "__main__":
+    main()
